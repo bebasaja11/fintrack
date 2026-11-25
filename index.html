@@ -345,7 +345,7 @@ V.settings=()=>`<section><h3>Automatic backup to Google Sheets</h3>
   <div class="row" data-act="exportJson"><div class="grow"><b>Export full backup (JSON)</b><small>Everything in one file</small></div></div>
   <label class="row"><div class="grow"><b>Import backup (JSON)</b><small>Replaces all data on this phone</small></div><input type="file" id="imp" accept="application/json,.json" hidden></label>
   <div class="row" data-act="reset"><div class="grow"><b class="neg">Erase all data</b><small>Start again from zero</small></div></div></section>
-  <p class="mut" style="text-align:center;font-size:12px">FinTrack 1.9 · data is stored on this device</p>`;
+  <p class="mut" style="text-align:center;font-size:12px">FinTrack 1.11 · data is stored on this device</p>`;
 function backupBanner(){const card=(icon,title,text,act)=>`<section data-act="${act}" style="border:1.5px solid ${icon==='⚠️'?'var(--warn)':'var(--neg)'}"><div class="row" style="padding:0;border:0"><span class="ico">${icon}</span><div class="grow"><b>${title}</b><small style="white-space:normal">${text}</small></div></div></section>`;
   if(!cfg.url)return card('☁️','Backup is not connected','Your data exists only on this phone. Clearing Chrome data would erase it. Tap to connect.','goSettings');
   if(cfg.guard)return card('🔴','Backup paused','The backup has more data than this phone. Tap to choose what to do.','guard');
@@ -358,26 +358,30 @@ function syncText(){if(!cfg.url)return'Not connected. Your data is stored only o
 
 V.pending=()=>{const list=[...S.pending].sort((a,b)=>a.time<b.time?1:-1);
   if(!list.length)return'<div class="empty">Nothing pending.<br>New bank notifications appear here when you open the app online.</div>';
-  return`<section>${list.map(x=>{const a=acc(x.accountId),d=new Date(x.time);return`<div class="row" data-act="pendOpen" data-id="${x.id}"><span class="ico">${x.app==='jago'?'🟧':'🟦'}</span><div class="grow"><b>${x.known?(x.type==='income'?'+':'−')+fmt(x.amount):'Not recognised'}${x.known?'':' <span class="tag o">check</span>'}</b><small>${esc(a?a.name:'?')} · ${d.toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</small><small>${esc(x.known?x.note:x.text)}</small></div><button class="link danger" data-act="pendDel" data-id="${x.id}" aria-label="Discard">✕</button></div>`}).join('')}</section><button class="btn danger full" data-act="pendDelAll">Discard all</button>`};
+  return`<section>${list.map(x=>{const a=acc(x.accountId),d=new Date(x.time);return`<div class="row" data-act="pendOpen" data-id="${x.id}"><span class="ico">${x.app==='jago'?'🟧':x.app==='gopay'?'🩵':'🟦'}</span><div class="grow"><b>${x.known?(x.type==='income'?'+':'−')+fmt(x.amount):'Not recognised'}${x.known?'':' <span class="tag o">check</span>'}</b><small>${esc(a?a.name:'?')} · ${d.toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</small><small>${esc(x.known?x.note:x.text)}</small></div><button class="link danger" data-act="pendDel" data-id="${x.id}" aria-label="Discard">✕</button></div>`}).join('')}</section><button class="btn danger full" data-act="pendDelAll">Discard all</button>`};
 /* ---------- bank notification parser ---------- */
 const numBCA=x=>Math.round(parseFloat(x.replace(/,/g,'')))||0;                 // IDR 25,000.00
 const numRp=x=>Math.round(parseFloat(x.replace(/\./g,'').replace(',','.')))||0;  // Rp50.000 / Rp50.000,50
 function parseNotif(app,text){const t=String(text||'').replace(/\s+/g,' ').trim();let m;
   if(m=t.match(/Pemasukan sebesar IDR\s?([\d,]+(?:\.\d+)?) dari (.+?) di kategori (.+?)\.?$/i))return{known:true,type:'income',amount:numBCA(m[1]),note:'dari '+m[2]+' · '+m[3]};
   if(m=t.match(/Pengeluaran sebesar IDR\s?([\d,]+(?:\.\d+)?) (?:ke|untuk|di|kepada) (.+?) di kategori (.+?)\.?$/i))return{known:true,type:'expense',amount:numBCA(m[1]),note:m[2]+' · '+m[3]};
+  if(m=t.match(/Pengeluaran sebesar IDR\s?([\d,]+(?:\.\d+)?) di kategori (.+?)\.?$/i))return{known:true,type:'expense',amount:numBCA(m[1]),note:'BCA · '+m[2]};
   if(m=t.match(/Pengeluaran sebesar IDR\s?([\d,]+(?:\.\d+)?)(.*?)\.?$/i))return{known:true,type:'expense',amount:numBCA(m[1]),note:m[2].trim()||'Pengeluaran BCA'};
-  if(m=t.match(/Kamu telah melakukan transfer Rp\s?([\d.]+(?:,\d+)?) ke (.+?)\. /i))return{known:true,type:'expense',amount:numRp(m[1]),note:'ke '+m[2]};
+  if(m=t.match(/Kamu telah melakukan transfer Rp\s?([\d.]+(?:,\d+)?) ke (.+?)\.(?: Butuh|\s*$)/i))return{known:true,type:'expense',amount:numRp(m[1]),note:'ke '+m[2]};
+  if(m=t.match(/Kamu telah membayar Rp\s?([\d.]+(?:,\d+)?) ke (.+?)\.(?: Butuh|\s*$)/i))return{known:true,type:'expense',amount:numRp(m[1]),note:'Bayar · '+m[2]};
+  if(m=t.match(/berhasil membayar Rp\s?([\d.]+(?:,\d+)?) (?:di|ke) (.+?)(?:\s*-\s*gopay)?\s*!?\s*$/i))return{known:true,type:'expense',amount:numRp(m[1]),note:'Bayar · '+m[2].trim()};
+  if(m=t.match(/menerima GoPay sebanyak Rp\s?([\d.]+(?:,\d+)?)/i))return{known:true,type:'income',amount:numRp(m[1]),note:'Terima GoPay'};
   if(m=t.match(/^(.+?) telah mengirim Rp\s?([\d.]+(?:,\d+)?) ke kamu/i))return{known:true,type:'income',amount:numRp(m[2]),note:'dari '+m[1]};
   // generic fallback: find an amount and guess direction from keywords
   const am=t.match(/IDR\s?([\d,]+(?:\.\d+)?)/i)?numBCA(t.match(/IDR\s?([\d,]+(?:\.\d+)?)/i)[1]):t.match(/Rp\s?([\d.]+(?:,\d+)?)/i)?numRp(t.match(/Rp\s?([\d.]+(?:,\d+)?)/i)[1]):0;
   const inc=/pemasukan|menerima|diterima|masuk|ke kamu|kredit|refund|cashback/i.test(t),exp=/pengeluaran|pembayaran|membayar|bayar|transfer|debit|keluar|qris|top ?up|tarik/i.test(t);
   return{known:false,type:inc&&!exp?'income':'expense',amount:am,note:t.slice(0,80)}}
-function accountFor(app){const want=app==='jago'?/jago/i:/bca/i;const a=S.accounts.find(x=>!x.archived&&want.test(x.name));return a?a.id:(S.accounts[0]||{}).id||''}
+function accountFor(app){const want=app==='jago'?/jago/i:app==='gopay'?/gopay/i:/bca/i;const a=S.accounts.find(x=>!x.archived&&want.test(x.name));return a?a.id:(S.accounts[0]||{}).id||''}
 let inboxBusy=false;
 async function fetchInbox(){if(inboxBusy||!cfg.url||!cfg.setupDone||!navigator.onLine)return;inboxBusy=true;
   try{const r=await api('inbox');const seen=new Set(cfg.seenInbox||[]),ids=[];let added=0;
     for(const n of r.items||[]){ids.push(n.id);if(seen.has(n.id))continue;seen.add(n.id);
-      const app=/jago/i.test(n.app)?'jago':'bca',p=parseNotif(app,n.text);
+      const app=/jago/i.test(n.app)?'jago':/gopay/i.test(n.app)?'gopay':'bca',p=parseNotif(app,n.text);
       S.pending.push(norm('pending',{id:n.id,time:n.time,app,text:n.text,type:p.type,amount:p.amount,accountId:accountFor(app),note:p.note,known:p.known}));added++}
     cfg.seenInbox=[...seen].slice(-500);
     if(added){persist();await idb.set('state',S)}await saveCfg();
