@@ -339,7 +339,7 @@ function openForm({title,fields,values,onSave,onDelete,saveLabel}){
     let inp;
     if(f.type==='select'){const opts=typeof f.options==='function'?f.options(v):f.options;if(!opts.some(o=>o[0]===v[f.k]))v[f.k]=f.opt?'':(opts[0]?opts[0][0]:'');
       inp=`<select data-k="${f.k}">${f.opt?`<option value="">${f.req?'— Choose —':'— None —'}</option>`:''}${opts.map(([val,l])=>`<option value="${esc(val)}" ${v[f.k]===val?'selected':''}>${esc(l)}</option>`).join('')}</select>`}
-    else if(f.type==='amount')inp=`<input data-k="${f.k}" data-amount inputmode="numeric" autocomplete="off" placeholder="0" value="${v[f.k]?num(v[f.k]):''}">`;
+    else if(f.type==='amount')inp=`<input data-k="${f.k}" data-amount inputmode="numeric" autocomplete="off" placeholder="${f.ph||'0'}" value="${v[f.k]?num(v[f.k]):''}">`;
     else if(f.suggest)inp=`<div class="sugw"><div class="sug" hidden></div><input type="text" data-k="${f.k}" data-sug="1" autocomplete="off" value="${esc(v[f.k]??'')}"></div>`;
     else inp=`<input type="${f.type}" data-k="${f.k}" ${f.type==='number'||f.type==='password'?'inputmode="numeric"':''} autocomplete="off" value="${esc(v[f.k]??'')}">`;
     return`<label class="fld"><span>${label}</span>${inp}</label>`}).join('');
@@ -453,7 +453,7 @@ V.settings=()=>`<section><h3>Automatic backup to Google Sheets</h3>
   <div class="row" data-act="exportJson"><div class="grow"><b>Export full backup (JSON)</b><small>Everything in one file</small></div></div>
   <label class="row"><div class="grow"><b>Import backup (JSON)</b><small>Replaces all data on this phone</small></div><input type="file" id="imp" accept="application/json,.json" hidden></label>
   <div class="row" data-act="reset"><div class="grow"><b class="neg">Erase all data</b><small>Start again from zero</small></div></div></section>
-  <p class="mut" style="text-align:center;font-size:12px">FinTrack 1.17 · data is stored on this device</p>`;
+  <p class="mut" style="text-align:center;font-size:12px">FinTrack 2.0 · data is stored on this device</p>`;
 function backupBanner(){const card=(icon,title,text,act)=>`<section data-act="${act}" style="border:1.5px solid ${icon==='⚠️'?'var(--warn)':'var(--neg)'}"><div class="row" style="padding:0;border:0"><span class="ico">${icon}</span><div class="grow"><b>${title}</b><small style="white-space:normal">${text}</small></div></div></section>`;
   if(!cfg.url)return card('☁️','Backup is not connected','Your data exists only on this phone. Clearing Chrome data would erase it. Tap to connect.','goSettings');
   if(cfg.guard)return card('🔴','Backup paused','The backup has more data than this phone. Tap to choose what to do.','guard');
@@ -544,9 +544,9 @@ function creditCard(a){const c=creditBill(a),st=c.bill<=0?'<span class="tag">No 
 function adjustForm(id){const a=acc(id),rec=balances()[id];
   openForm({title:'Adjust '+a.name,saveLabel:'Next',values:{neg:false},fields:[
     {k:'info',type:'info',label:'Recorded in FinTrack: <b>'+fmt(rec)+'</b>'},
-    {k:'actual',label:'Actual balance now (from your bank / e-wallet app), Rp',type:'amount'},
+    {k:'actual',label:'Actual balance now (Rp) — leave empty if it matches',type:'amount',ph:num(Math.abs(rec))},
     {k:'neg',label:'The balance is negative (e.g. credit card debt)',type:'check'}],
-   onSave:v=>{const actual=(v.neg?-1:1)*(v.actual||0),diff=actual-rec;
+   onSave:v=>{const actual=v.actualSet?(v.neg?-1:1)*(v.actual||0):rec,diff=actual-rec;
      if(diff===0){a.reconciledAt=todayStr();toast('Matches ✓ — marked as checked today');closeModal();save();return true}
      const type=diff<0?'expense':'income';
      openForm({title:'Adjust '+a.name,saveLabel:'Save adjustment',values:{categoryId:diff<0?'adj-exp':'adj-inc',date:todayStr(),note:'Balance adjustment'},fields:[
@@ -687,7 +687,7 @@ document.addEventListener('input',e=>{const t=e.target;
   if(formCtx&&t.dataset.si!==undefined){const r=formCtx.v.splitRows[+t.dataset.si];if(t.dataset.sf==='a'){const n=+t.value.replace(/\D/g,'')||0;r.a=n;t.value=n?num(n):''}else r.c=t.value;const el=$('#splitLeft');if(el)el.textContent=splitLeftText(formCtx.v);return}
   if(!formCtx||!t.dataset.k)return;const k=t.dataset.k;if(t.dataset.sug){formCtx.v[k]=t.value;drawSug(t);return}
   if(k==='amount'&&formCtx.v.splitRows){const n=+t.value.replace(/\D/g,'')||0;formCtx.v.amount=n;t.value=n?num(n):'';const el=$('#splitLeft');if(el)el.textContent=splitLeftText(formCtx.v);return}
-  if('amount'in t.dataset){const n=+t.value.replace(/\D/g,'')||0;formCtx.v[k]=n;t.value=n?num(n):''}
+  if('amount'in t.dataset){const d=t.value.replace(/\D/g,''),n=+d||0;formCtx.v[k]=n;formCtx.v[k+'Set']=d!=='';t.value=n?num(n):d?'0':''}
   else if(t.type==='checkbox')formCtx.v[k]=t.checked;
   else formCtx.v[k]=t.value;
   if(formCtx.rr.includes(k))formCtx.draw()});
