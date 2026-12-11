@@ -22,6 +22,16 @@ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px;p
 header h1{font-size:20px;flex:1}
 #back{font-size:26px;line-height:1;padding:0 8px 4px 0}
 #syncdot,#eye{width:34px;height:34px;display:grid;place-items:center}
+#streakBtn{height:30px;padding:0 10px;border-radius:15px;background:var(--card);font-weight:700;font-size:13px;display:flex;align-items:center;gap:3px;font-variant-numeric:tabular-nums}
+#streakBtn.off{color:var(--mut)}#streakBtn[hidden]{display:none}
+.flame{font-size:64px;line-height:1;text-align:center}.flame.off{filter:grayscale(1);opacity:.35}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center}
+.cal small{font-weight:600}
+.cal button{aspect-ratio:1;border-radius:9px;background:var(--line);font-size:12px;font-weight:600;color:var(--mut);padding:0}
+.cal button.f{background:var(--pos);color:#fff}.cal button.s{background:var(--neg);color:#fff}
+.cal button.t{box-shadow:inset 0 0 0 2px var(--acc)}.cal button.x{opacity:.45}.cal i{display:block}
+.cal button.h1{background:#a9dfc6;color:#14201c}.cal button.h2{background:var(--pos);color:#fff}.cal button.h3{background:var(--warn);color:#fff}.cal button.h4{background:var(--neg);color:#fff}
+.hl{display:flex;gap:4px;align-items:center;justify-content:center;margin-top:12px;font-size:11px}.hl i{width:14px;height:14px;border-radius:4px;display:inline-block}
 #eye svg{width:22px;height:22px;fill:none;stroke:var(--mut);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #syncdot i{width:11px;height:11px;border-radius:50%;background:var(--mut);display:block}
 #syncdot.ok i{background:var(--pos)}#syncdot.pend i{background:var(--warn)}#syncdot.err i{background:var(--neg)}
@@ -105,7 +115,7 @@ body.quick #modal{background:var(--bg)}
 </style>
 </head>
 <body>
-<header><button id="back" data-act="back" hidden aria-label="Back">‹</button><h1 id="title">FinTrack</h1><button id="eye" data-act="eye" aria-label="Hide balances"></button><button id="syncdot" data-act="go" data-sub="settings" aria-label="Backup status"><i></i></button></header>
+<header><button id="back" data-act="back" hidden aria-label="Back">‹</button><h1 id="title">FinTrack</h1><button id="streakBtn" data-act="goStreak" aria-label="Smoke-free streak" hidden></button><button id="eye" data-act="eye" aria-label="Hide balances"></button><button id="syncdot" data-act="go" data-sub="settings" aria-label="Backup status"><i></i></button></header>
 <main id="view"></main>
 <button id="fab" data-act="addTx" aria-label="Add transaction">+</button>
 <nav><div>
@@ -152,7 +162,7 @@ function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('on');
 
 /* ---------- schema & state ---------- */
 const SCHEMA={
- accounts:{id:'s',name:'s',type:'s',initial:'n',archived:'b'},
+ accounts:{id:'s',name:'s',type:'s',initial:'n',archived:'b',credit:'b',cutoff:'n',dueDay:'n'},
  categories:{id:'s',name:'s',type:'s',icon:'s',color:'s'},
  transactions:{id:'s',date:'d',type:'s',amount:'n',received:'n',splits:'s',accountId:'s',toAccountId:'s',categoryId:'s',note:'s',createdAt:'n'},
  budgets:{id:'s',categoryId:'s',amount:'n',rollover:'b',rollFrom:'m'},
@@ -164,7 +174,8 @@ const SCHEMA={
  bills:{id:'s',name:'s',amount:'n',dueDay:'n',categoryId:'s',accountId:'s',active:'b'},
  billPayments:{id:'s',billId:'s',month:'m',txId:'s',paidDate:'d'},
  nwHistory:{id:'s',month:'m',value:'n'},
- pending:{id:'s',time:'s',app:'s',text:'s',type:'s',amount:'n',accountId:'s',note:'s',known:'b'}
+ pending:{id:'s',time:'s',app:'s',text:'s',type:'s',amount:'n',accountId:'s',note:'s',known:'b'},
+ smoke:{id:'s',kind:'s',date:'d'}
 };
 const TABLES=Object.keys(SCHEMA);
 function norm(t,o){const r={};for(const[k,ty]of Object.entries(SCHEMA[t])){const v=o[k];
@@ -237,6 +248,51 @@ function processRecurring(){let n=0;const t=todayStr();
 function dueBills(){const m=todayStr().slice(0,7),day=+todayStr().slice(8);
   return S.bills.filter(b=>b.active&&!S.billPayments.some(p=>p.billId===b.id&&p.month===m)).map(b=>({b,left:Math.min(b.dueDay,daysIn(m))-day})).filter(x=>x.left<=7).sort((a,b)=>a.left-b.left)}
 
+/* ---------- credit accounts (PayLater / credit card) ---------- */
+const dayAdd=(d,n)=>{const [y,m,dd]=d.split('-').map(Number);return iso(new Date(y,m-1,dd+n))};
+const cutEnd=(a,m)=>m+'-'+pad(a.cutoff>0?Math.min(a.cutoff,daysIn(m)):daysIn(m));
+function creditBill(a){const t=todayStr();let m=t.slice(0,7);if(cutEnd(a,m)>=t)m=shiftMonth(m,-1);
+  const end=cutEnd(a,m),start=dayAdd(cutEnd(a,shiftMonth(m,-1)),1);
+  let due=m+'-'+pad(Math.min(a.dueDay||1,daysIn(m)));if(due<=end){const n=shiftMonth(m,1);due=n+'-'+pad(Math.min(a.dueDay||1,daysIn(n)))}
+  let bill=0,paid=0,unbilled=0;
+  for(const x of S.transactions){const out=x.accountId===a.id,inn=x.toAccountId===a.id;if(!out&&!inn)continue;
+    if(inn){if(x.type==='transfer'&&x.date>end)paid+=recvOf(x);continue}
+    const v=x.type==='income'?-x.amount:x.amount;
+    if(x.date>=start&&x.date<=end)bill+=v;else if(x.date>end)unbilled+=v}
+  bill=Math.max(0,bill);const left=Math.max(0,bill-paid);
+  const daysLeft=Math.round((new Date(due+'T00:00:00')-new Date(t+'T00:00:00'))/864e5);
+  return{start,end,due,bill,paid,left,unbilled,daysLeft}}
+const creditDue=()=>S.accounts.filter(a=>a.credit&&!a.archived).map(a=>({a,c:creditBill(a)})).filter(x=>x.c.left>0&&x.c.daysLeft<=3).sort((x,y)=>x.c.daysLeft-y.c.daysLeft);
+const dueText=n=>n<0?`Overdue by ${-n} day${n<-1?'s':''}`:n===0?'Due today':`Due in ${n} day${n>1?'s':''}`;
+const shortDate=d=>new Date(d+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+function payCredit(id){const a=acc(id),c=creditBill(a);
+  openForm({title:'Pay '+a.name,saveLabel:'Save payment',values:{amount:c.left,accountId:'',date:todayStr()},fields:[
+    {k:'info',type:'info',label:`Bill ${shortDate(c.start)} – ${shortDate(c.end)}: <b>${fmt(c.bill)}</b>${c.paid?' · paid '+fmt(c.paid):''}<br>Due ${shortDate(c.due)}`},
+    {k:'amount',label:'Amount paid (Rp)',type:'amount',req:1},{k:'accountId',label:'Paid from',type:'select',options:()=>accOpts().filter(o=>o[0]!==id),opt:1,req:1},{k:'date',label:'Payment date',type:'date',req:1}],
+   onSave:v=>{upsert('transactions',{type:'transfer',amount:v.amount,accountId:v.accountId,toAccountId:id,date:v.date,note:'Bill payment · '+a.name,createdAt:Date.now()});month=v.date.slice(0,7);toast(v.amount>=c.left?a.name+' bill paid ✓':'Payment saved · '+fmt(c.left-v.amount)+' left')}})}
+
+/* ---------- smoke-free streak ---------- */
+let streakMonth=todayStr().slice(0,7);
+function streakInfo(){const st=S.smoke.find(x=>x.kind==='start');if(!st)return null;const start=st.date,t=todayStr(),y=dayAdd(t,-1);
+  const sm=new Set(S.smoke.filter(x=>x.kind==='smoke'&&x.date>=start&&x.date<=t).map(x=>x.date));
+  let cur=0,best=0,run=0,free=0;
+  for(let d=start,g=0;d<=y&&g<20000;d=dayAdd(d,1),g++){if(sm.has(d))run=0;else{run++;free++;if(run>best)best=run}}
+  cur=sm.has(t)?0:run;
+  return{start,sm,cur,best,free}}
+/* daily spending heatmap: expenses + transfer fees per day, coloured against the month's median spending day */
+function daySpend(m){const d={};for(const t of S.transactions){if(!t.date.startsWith(m))continue;const v=t.type==='expense'?t.amount:feeOf(t);if(v)d[t.date]=(d[t.date]||0)+v}return d}
+function heatmap(m){const t=todayStr(),sp=daySpend(m),vals=Object.entries(sp).filter(([d,v])=>d<=t&&v>0).map(x=>x[1]).sort((a,b)=>a-b);
+  const med=vals.length?(vals.length%2?vals[(vals.length-1)/2]:(vals[vals.length/2-1]+vals[vals.length/2])/2):0;
+  const bt=S.budgets.reduce((s,b)=>s+budgetInfo(b,m).avail,0),perDay=bt/daysIn(m);
+  const lv=v=>!v?'':v<med*.5?'h1':v<=med?'h2':v<=med*2?'h3':'h4';
+  const {lead,n}=calDays(m),cells=[];for(let i=0;i<lead;i++)cells.push('<span></span>');
+  for(let k=1;k<=n;k++){const ds=m+'-'+pad(k),fut=ds>t;cells.push(`<button class="${fut?'x':lv(sp[ds])}${ds===t?' t':''}" ${fut?'disabled':`data-act="heatDay" data-d="${ds}"`}>${k}</button>`)}
+  return`<section><h3>Daily spending</h3><small style="display:block;margin:-4px 0 10px">${vals.length?'Median '+fmt(med)+'/day':'No spending yet'}${bt>0?' · budget '+fmt(perDay)+'/day':''}</small>
+  <div class="cal">${['M','T','W','T','F','S','S'].map(x=>`<small>${x}</small>`).join('')}${cells.join('')}</div>
+  <div class="hl mut"><span>Less</span><i style="background:var(--line)"></i><i style="background:#a9dfc6"></i><i style="background:var(--pos)"></i><i style="background:var(--warn)"></i><i style="background:var(--neg)"></i><span>More</span></div>
+  <small style="display:block;text-align:center;margin-top:4px">Colours compare each day with this month's median. Tap a day to see it.</small></section>`}
+function calDays(m){const first=new Date(+m.slice(0,4),+m.slice(5,7)-1,1),lead=(first.getDay()+6)%7;return{lead,n:daysIn(m)}}
+
 /* ---------- modal & forms ---------- */
 let quickMode=false,modalOpen=false,skipPop=0,formCtx=null,draft={};
 function openSheet(html){$('#sheet').innerHTML=html;$('#modal').hidden=false;formCtx=null;if(!modalOpen){modalOpen=true;history.pushState({m:1},'')}}
@@ -274,10 +330,10 @@ const bar=(v,max)=>{const p=max>0?v/max:0;return`<div class="bar"><i class="${ba
 
 const V={};
 V.home=()=>{const m=monthTotals(month),inv=investedIn(month),b=balances(),total=S.accounts.filter(a=>!a.archived).reduce((s,a)=>s+b[a.id],0);
-  const due=dueBills(),bi=S.budgets.map(x=>budgetInfo(x,month)),bt=bi.reduce((s,x)=>s+x.avail,0),bs=bi.reduce((s,x)=>s+x.spent,0),al=budgetAlerts(month);
+  const due=dueBills(),cd=creditDue(),bi=S.budgets.map(x=>budgetInfo(x,month)),bt=bi.reduce((s,x)=>s+x.avail,0),bs=bi.reduce((s,x)=>s+x.spent,0),al=budgetAlerts(month);
   const recent=sortedTx(S.transactions.filter(t=>t.date.startsWith(month))).slice(0,6);
   return monthBar()+backupBanner()+(S.pending.length?`<section data-act="go" data-sub="pending" style="border:1.5px solid var(--acc)"><div class="row" style="padding:0;border:0"><span class="ico">📥</span><div class="grow"><b>${S.pending.length} pending from notifications</b><small>Tap to review and save</small></div><span class="link">Review</span></div></section>`:'')+`<section class="hero"><small>Total balance</small><h2>${fmtH(total)}</h2><div class="two"><div><small>Income</small><b>${fmt(m.inc)}</b></div><div><small>Expenses</small><b>${fmt(m.exp)}</b></div></div><div class="two" style="margin-top:8px"><div><small>Invested</small><b>${fmt(inv)}</b></div><div><small>Net (left)</small><b>${fmt(m.inc-m.exp-inv)}</b></div></div></section>
-  ${due.length?`<section><h3>Bills due <button class="link" data-act="go" data-sub="bills">All bills</button></h3>${due.map(({b:x,left})=>`<div class="row" data-act="payBill" data-id="${x.id}" data-now="1"><span class="ico">🧾</span><div class="grow"><b>${esc(x.name)}</b><small>${left<0?`Overdue by ${-left} day${left<-1?'s':''}`:left===0?'Due today':`Due in ${left} day${left>1?'s':''}`}</small></div><span class="amt">${fmt(x.amount)}</span></div>`).join('')}</section>`:''}
+  ${due.length||cd.length?`<section><h3>Bills due <button class="link" data-act="go" data-sub="bills">All bills</button></h3>${cd.map(({a,c})=>`<div class="row" data-act="payCredit" data-id="${a.id}"><span class="ico">💳</span><div class="grow"><b>${esc(a.name)}</b><small>${dueText(c.daysLeft)} · ${shortDate(c.due)}${c.paid?' · '+fmt(c.paid)+' paid':''}</small></div><span class="amt">${fmt(c.left)}</span></div>`).join('')}${due.map(({b:x,left})=>`<div class="row" data-act="payBill" data-id="${x.id}" data-now="1"><span class="ico">🧾</span><div class="grow"><b>${esc(x.name)}</b><small>${left<0?`Overdue by ${-left} day${left<-1?'s':''}`:left===0?'Due today':`Due in ${left} day${left>1?'s':''}`}</small></div><span class="amt">${fmt(x.amount)}</span></div>`).join('')}</section>`:''}
   ${al.length?`<section><h3>Budget alerts <button class="link" data-act="tab" data-tab="budget">Budget</button></h3>${al.map(x=>{const over=x.spent>x.avail;return`<div class="row" data-act="tab" data-tab="budget"><span class="ico">${over?'🔴':'⚠️'}</span><div class="grow"><b>${esc(x.c.name)}</b><small>${over?'Over by '+fmt(x.spent-x.avail):Math.round(x.spent/x.avail*100)+'% used · '+fmt(x.avail-x.spent)+' left'}</small></div></div>`}).join('')}</section>`:''}
   <div class="scroll">${S.accounts.filter(a=>!a.archived).map(a=>`<div class="chip" data-act="editAcc" data-id="${a.id}"><small>${esc(a.name)}</small><b class="${!cfg.hide&&b[a.id]<0?'neg':''}">${fmtH(b[a.id])}</b></div>`).join('')}</div>
   ${bt?`<section data-act="tab" data-tab="budget"><h3>Budget this month <span>${Math.round(bs/bt*100)}%</span></h3>${bar(bs,bt)}<small>${fmt(bs)} of ${fmt(bt)} · ${bt-bs>=0?fmt(bt-bs)+' left':fmt(bs-bt)+' over'}</small></section>`:''}
@@ -309,7 +365,7 @@ V.reports=()=>{const m=monthTotals(month),cats=S.categories.filter(c=>c.type===r
   return monthBar()+`<div class="stat" style="margin-bottom:12px"><div><small>Savings rate</small><b>${m.inc?Math.round((m.inc-m.exp)/m.inc*100)+'%':'–'}</b></div><div><small>Avg. daily spend</small><b>${fmt(m.exp/days)}</b></div></div>
   <section><div class="seg">${[['expense','Expenses'],['income','Income']].map(([k,l])=>`<button data-act="repType" data-t="${k}" class="${repType===k?'on':''}">${l}</button>`).join('')}</div>${donut}
   ${cats.map(({c,v})=>`<div class="legend"><i style="background:${c.color}"></i><span>${c.icon} ${esc(c.name)}</span><small>${Math.round(v/tot*100)}%</small><b class="amt">${fmt(v)}</b></div>`).join('')||'<div class="empty">No data for this month.</div>'}</section>
-  <section><h3>Last 6 months</h3>${bars}</section>
+  ${repType==='expense'?heatmap(month):''}<section><h3>Last 6 months</h3>${bars}</section>
   <section><h3>Net worth trend <button class="link" data-act="go" data-sub="assets">Details</button></h3>${nwChart()}</section>`};
 function nwChart(){const h=[...S.nwHistory].sort((a,b)=>a.month<b.month?-1:1).slice(-12);if(h.length<2)return`<div class="big">${fmtH(netWorth().total)}</div><small>The trend line appears after your second month of use.</small>`;
   const mn=Math.min(...h.map(x=>x.value)),mx=Math.max(...h.map(x=>x.value)),rg=mx-mn||1;
@@ -318,7 +374,22 @@ function nwChart(){const h=[...S.nwHistory].sort((a,b)=>a.month<b.month?-1:1).sl
 
 V.more=()=>`<div class="menu">${[['accounts','👛','Accounts','Wallets, banks, e-wallets'],['goals','🎯','Savings Goals','Track what you save for'],['debts','🤝','Debts & Receivables','Money you owe or lent'],['assets','💎','Assets & Net Worth','Investments and property'],['bills','🧾','Bills','Monthly due dates'],['recurring','🔁','Recurring','Automatic transactions'],['categories','🏷️','Categories','Income and expense types'],['pending','📥','Pending'+(S.pending.length?' ('+S.pending.length+')':''),'From bank notifications'],['settings','☁️','Backup & Settings','Google Sheets, export']].map(([k,i,t,d])=>`<button data-act="go" data-sub="${k}"><span>${i}</span><b>${t}</b><small>${d}</small></button>`).join('')}</div>`;
 
-V.accounts=()=>{const b=balances();return`<section>${S.accounts.map(a=>`<div class="row" data-act="editAcc" data-id="${a.id}"><span class="ico">👛</span><div class="grow"><b>${esc(a.name)}</b><small>${esc(a.type)}${a.archived?' · Archived':''}</small></div><span class="amt ${!cfg.hide&&b[a.id]<0?'neg':''}">${fmtH(b[a.id])}</span></div>`).join('')}</section><button class="btn full" data-act="editAcc">+ Add account</button>`};
+V.streak=()=>{const si=streakInfo();
+  if(!si)return`<section style="text-align:center;padding:28px 16px"><div class="flame off">🔥</div><h2 style="margin:12px 0 6px">Smoke-free streak</h2><p class="mut" style="margin-bottom:14px">Choose the day you start. Every day you don't log a cigarette counts as smoke-free.</p><button class="btn full" data-act="streakStart">Set start date</button></section>`;
+  const t=todayStr(),{lead,n}=calDays(streakMonth),cells=[];
+  for(let i=0;i<lead;i++)cells.push('<span></span>');
+  for(let d=1;d<=n;d++){const ds=streakMonth+'-'+pad(d),inR=ds>=si.start&&ds<=t,cls=!inR?'x':si.sm.has(ds)?'s':ds<t?'f':'';
+    cells.push(`<button class="${cls}${ds===t?' t':''}" ${inR?`data-act="smokeDay" data-d="${ds}"`:'disabled'}>${d}</button>`)}
+  return`<section style="text-align:center"><div class="flame ${si.cur?'':'off'}">🔥</div><div style="font-size:42px;font-weight:800;font-variant-numeric:tabular-nums">${si.cur}</div><small>day${si.cur===1?'':'s'} smoke-free</small></section>
+  <div class="stat" style="margin-bottom:12px"><div><small>Longest streak</small><b>${si.best} day${si.best===1?'':'s'}</b></div><div><small>Total smoke-free</small><b>${si.free} day${si.free===1?'':'s'}</b></div></div>
+  <section><div class="mbar" style="margin-bottom:10px"><button data-act="streakMonth" data-d="-1" aria-label="Previous month" style="background:var(--bg)">‹</button><b>${monthLabel(streakMonth)}</b><button data-act="streakMonth" data-d="1" aria-label="Next month" style="background:var(--bg)">›</button></div>
+  <div class="cal">${['M','T','W','T','F','S','S'].map(x=>`<small>${x}</small>`).join('')}${cells.join('')}</div>
+  <div style="display:flex;gap:14px;justify-content:center;margin-top:12px;font-size:12px" class="mut"><span>🟩 Smoke-free</span><span>🟥 Smoked</span><span>⬜ Not counted</span></div>
+  <small style="display:block;text-align:center;margin-top:6px">Today counts after midnight. Tap a day to log or remove a cigarette.</small></section>
+  <button class="btn full" data-act="smokeLog" style="background:var(--neg);color:#fff">🚬 Log a cigarette</button>
+  <button class="btn ghost full" data-act="streakStart">Start date: ${shortDate(si.start)} ${si.start.slice(0,4)} · change</button>`};
+
+V.accounts=()=>{const b=balances();return`<section>${S.accounts.map(a=>`<div class="row" data-act="editAcc" data-id="${a.id}"><span class="ico">👛</span><div class="grow"><b>${esc(a.name)}</b><small>${esc(a.type)}${a.credit?' · Credit':''}${a.archived?' · Archived':''}</small></div><span class="amt ${!cfg.hide&&b[a.id]<0?'neg':''}">${fmtH(b[a.id])}</span></div>`).join('')}</section><button class="btn full" data-act="editAcc">+ Add account</button>`};
 
 V.goals=()=>{const b=balances();return(S.goals.length?`<section>${S.goals.map(g=>{const s=goalSaved(g,b),p=g.target?Math.round(s/g.target*100):0;return`<div class="row" data-act="goal" data-id="${g.id}"><span class="ico">${s>=g.target?'🎉':'🎯'}</span><div class="grow"><b>${esc(g.name)}</b>${bar2(s,g.target)}<small>${fmt(s)} of ${fmt(g.target)} · ${p}%${g.deadline?' · by '+g.deadline:''}</small></div></div>`}).join('')}</section>`:'<div class="empty">No savings goals yet.</div>')+'<button class="btn full" data-act="editGoal">+ Add goal</button>'};
 
@@ -349,7 +420,7 @@ V.settings=()=>`<section><h3>Automatic backup to Google Sheets</h3>
   <div class="row" data-act="exportJson"><div class="grow"><b>Export full backup (JSON)</b><small>Everything in one file</small></div></div>
   <label class="row"><div class="grow"><b>Import backup (JSON)</b><small>Replaces all data on this phone</small></div><input type="file" id="imp" accept="application/json,.json" hidden></label>
   <div class="row" data-act="reset"><div class="grow"><b class="neg">Erase all data</b><small>Start again from zero</small></div></div></section>
-  <p class="mut" style="text-align:center;font-size:12px">FinTrack 1.13 · data is stored on this device</p>`;
+  <p class="mut" style="text-align:center;font-size:12px">FinTrack 1.15 · data is stored on this device</p>`;
 function backupBanner(){const card=(icon,title,text,act)=>`<section data-act="${act}" style="border:1.5px solid ${icon==='⚠️'?'var(--warn)':'var(--neg)'}"><div class="row" style="padding:0;border:0"><span class="ico">${icon}</span><div class="grow"><b>${title}</b><small style="white-space:normal">${text}</small></div></div></section>`;
   if(!cfg.url)return card('☁️','Backup is not connected','Your data exists only on this phone. Clearing Chrome data would erase it. Tap to connect.','goSettings');
   if(cfg.guard)return card('🔴','Backup paused','The backup has more data than this phone. Tap to choose what to do.','guard');
@@ -393,9 +464,9 @@ async function fetchInbox(){if(inboxBusy||!cfg.url||!cfg.setupDone||!navigator.o
     if(added){if(!modalOpen)render();toast('📥 '+added+' new from notifications')}}
   catch(e){/* silent: retried next time the app opens */}
   inboxBusy=false}
-const TITLES={home:'FinTrack',tx:'Transactions',budget:'Budget',reports:'Reports',more:'More',accounts:'Accounts',goals:'Savings Goals',debts:'Debts & Receivables',assets:'Assets & Net Worth',bills:'Bills',recurring:'Recurring',categories:'Categories',settings:'Backup & Settings',pending:'Pending'};
+const TITLES={home:'FinTrack',tx:'Transactions',budget:'Budget',reports:'Reports',more:'More',accounts:'Accounts',goals:'Savings Goals',debts:'Debts & Receivables',assets:'Assets & Net Worth',bills:'Bills',recurring:'Recurring',categories:'Categories',settings:'Backup & Settings',pending:'Pending',streak:'Smoke-free'};
 const EYE='<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',EYE_OFF='<svg viewBox="0 0 24 24"><path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.7 8.4 2 12 2 12s3.6 7 10 7a9.8 9.8 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg>';
-function render(){mtVer++;$('#eye').innerHTML=cfg.hide?EYE_OFF:EYE;$('#eye').setAttribute('aria-label',cfg.hide?'Show balances':'Hide balances');const p=sub||tab;$('#title').textContent=TITLES[p];$('#back').hidden=!sub;$('#view').innerHTML=V[p]();
+function render(){mtVer++;$('#eye').innerHTML=cfg.hide?EYE_OFF:EYE;$('#eye').setAttribute('aria-label',cfg.hide?'Show balances':'Hide balances');const p=sub||tab;$('#title').textContent=TITLES[p];$('#back').hidden=!sub;const sb=$('#streakBtn'),si=streakInfo();sb.hidden=!(tab==='home'&&!sub);sb.className=si&&si.cur?'':'off';sb.innerHTML='🔥 '+(si?si.cur:'–');$('#view').innerHTML=V[p]();
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
   $('#fab').hidden=!!sub&&sub!=='accounts';dot()}
 function dot(){const d=$('#syncdot');d.className=!cfg.url?'':cfg.lastError||cfg.guard?'err':cfg.dirty?'pend':'ok';const s=$('#syncStatus');if(s)s.innerHTML=syncText()}
@@ -425,14 +496,18 @@ function txForm(id,preset,pre){const t={...(id?byId('transactions',id):pre?pre.v
          if(i.spent>i.avail){toast('🔴 '+n+' is over budget by '+fmt(i.spent-i.avail));break}
          if(i.avail>0&&i.spent/i.avail>=.8){toast('⚠️ '+n+': '+Math.round(i.spent/i.avail*100)+'% of budget used');break}}}},
    onDelete:id?()=>{assetEffect(byId('transactions',id),-1);remove('transactions',id);S.billPayments=S.billPayments.filter(p=>p.txId!==id)}:null})}
-function accForm(id){const a={...(id?byId('accounts',id):{type:'Bank'})};a.neg=a.initial<0;a.initial=Math.abs(a.initial||0);
-  openForm({title:id?'Edit account':'Add account',values:a,fields:[{k:'name',label:'Name',type:'text',req:1},{k:'type',label:'Type',type:'select',options:['Cash','Bank','E-wallet','Credit card','Investment','Other'].map(x=>[x,x])},{k:'initial',label:'Starting balance (Rp)',type:'amount'},{k:'neg',label:'Starting balance is negative (e.g. PayLater or credit card debt)',type:'check'},...(id?[{k:'archived',label:'Archive (hide from lists)',type:'check'}]:[])],
-   onSave:v=>{v.initial=(v.neg?-1:1)*(v.initial||0);delete v.neg;upsert('accounts',v)},
+function accForm(id){const a={...(id?byId('accounts',id):{type:'Bank'})};a.neg=a.initial<0;a.initial=Math.abs(a.initial||0);a.cutoff=String(a.cutoff||0);if(!a.dueDay)a.dueDay=10;
+  openForm({title:id?'Edit account':'Add account',values:a,fields:[{k:'name',label:'Name',type:'text',req:1},{k:'type',label:'Type',type:'select',options:['Cash','Bank','E-wallet','Credit card','Investment','Other'].map(x=>[x,x])},{k:'initial',label:'Starting balance (Rp)',type:'amount'},{k:'neg',label:'Starting balance is negative (e.g. PayLater or credit card debt)',type:'check'},{k:'credit',label:'This is a credit account (PayLater / credit card) — show monthly bills',type:'check',rr:1},{k:'cutoff',label:'Bill closes on (cut-off)',type:'select',options:[['0','End of month'],...[...Array(28)].map((_,i)=>[String(i+1),'Day '+(i+1)])],show:v=>v.credit},{k:'dueDay',label:'Payment due day (1–31)',type:'number',show:v=>v.credit},...(id?[{k:'archived',label:'Archive (hide from lists)',type:'check'}]:[])],
+   onSave:v=>{v.initial=(v.neg?-1:1)*(v.initial||0);delete v.neg;v.cutoff=+v.cutoff||0;v.dueDay=Math.round(+v.dueDay);if(v.credit&&!(v.dueDay>=1&&v.dueDay<=31))return'Due day must be between 1 and 31';upsert('accounts',v)},
    onDelete:id?()=>{const used=S.transactions.some(t=>t.accountId===id||t.toAccountId===id)||S.debts.some(d=>d.accountId===id)||S.debtPayments.some(p=>p.accountId===id);if(used)return'This account has transactions. Archive it instead.';if(S.accounts.length<2)return'Keep at least one account.';remove('accounts',id)}:null})}
 function accSheet(id){const a=acc(id),bal=balances()[id];
   openSheet(`<div class="sh"><h3>${esc(a.name)}</h3><button data-act="close" aria-label="Close">✕</button></div><small>${esc(a.type)}${a.archived?' · Archived':''}</small><div class="big">${fmtH(bal)}</div>
-  <p class="mut" style="font-size:13px">Does this match your real balance in the bank or e-wallet app? If not, use Adjust balance.</p>
+  ${a.credit?creditCard(a):''}<p class="mut" style="font-size:13px">Does this match your real balance in the bank or e-wallet app? If not, use Adjust balance.</p>
   <div class="btns"><button class="btn" data-act="adjust" data-id="${id}">Adjust balance</button><button class="btn ghost" data-act="editAccForm" data-id="${id}">Edit account</button></div>`)}
+function creditCard(a){const c=creditBill(a),st=c.bill<=0?'<span class="tag">No bill</span>':c.left<=0?'<span class="tag">Paid ✓</span>':`<span class="tag o">${c.paid?'Left '+fmt(c.left):dueText(c.daysLeft)}</span>`;
+  return`<div style="background:var(--bg);border-radius:14px;padding:12px 14px;margin:4px 0 12px"><div style="display:flex;justify-content:space-between;align-items:center"><small>Bill ${shortDate(c.start)} – ${shortDate(c.end)}</small>${st}</div>
+  <div class="big" style="margin:4px 0">${fmt(c.bill)}</div><small>Due ${shortDate(c.due)}${c.paid?' · paid '+fmt(c.paid):''} · next bill so far ${fmt(Math.max(0,c.unbilled))}</small>
+  ${c.left>0?`<button class="btn full" data-act="payCredit" data-id="${a.id}">Pay ${fmt(c.left)}</button>`:''}</div>`}
 function adjustForm(id){const a=acc(id),rec=balances()[id];
   openForm({title:'Adjust '+a.name,saveLabel:'Next',values:{neg:false},fields:[
     {k:'info',type:'info',label:'Recorded in FinTrack: <b>'+fmt(rec)+'</b>'},
@@ -503,6 +578,18 @@ const A={
  editAsset:d=>assetForm(d.id),editBill:d=>billForm(d.id),payBill:d=>payBill(d.id,d.now),
  unpayBill:d=>{if(confirm('Mark as unpaid? The payment transaction will be removed too.')){const p=byId('billPayments',d.id);remove('transactions',p.txId);remove('billPayments',d.id);save()}},
  editRec:d=>recForm(d.id),
+ payCredit:d=>payCredit(d.id),
+ heatDay:d=>{const ts=sortedTx(S.transactions.filter(t=>t.date===d.d)),tot=ts.reduce((s,t)=>s+(t.type==='expense'?t.amount:feeOf(t)),0);
+   openSheet(`<div class="sh"><h3>${niceDate(d.d)}</h3><button data-act="close" aria-label="Close">✕</button></div><small>Spent this day</small><div class="big">${fmt(tot)}</div>${ts.length?`<div>${ts.map(txRow).join('')}</div>`:'<div class="empty">No transactions on this day.</div>'}`)},
+ goStreak:()=>{if(sub==='streak')return;if(!sub)history.pushState({s:1},'');sub='streak';streakMonth=todayStr().slice(0,7);render();scrollTo(0,0)},
+ streakMonth:d=>{streakMonth=shiftMonth(streakMonth,+d.d);render()},
+ streakStart:()=>{const st=S.smoke.find(x=>x.kind==='start');openForm({title:'Smoke-free start date',values:{date:st?st.date:todayStr()},fields:[{k:'info',type:'info',label:'Days from this date are counted. Days without a logged cigarette count as smoke-free.'},{k:'date',label:'Start date',type:'date',req:1}],
+   onSave:v=>{if(v.date>todayStr())return'The start date cannot be in the future';if(st)st.date=v.date;else upsert('smoke',{kind:'start',date:v.date});streakMonth=v.date.slice(0,7)<todayStr().slice(0,7)?todayStr().slice(0,7):v.date.slice(0,7)}})},
+ smokeLog:()=>{const si=streakInfo();openForm({title:'Log a cigarette',saveLabel:'Log',values:{date:todayStr()},fields:[{k:'info',type:'info',label:'This resets your streak from that day.'},{k:'date',label:'Day',type:'date',req:1}],
+   onSave:v=>{if(v.date>todayStr())return'Choose today or an earlier day';if(v.date<si.start)return'Choose a day on or after your start date ('+si.start+')';if(si.sm.has(v.date)){toast('That day is already logged');return true}upsert('smoke',{kind:'smoke',date:v.date});streakMonth=v.date.slice(0,7);toast('Logged. Streak starts again — you can do it 💪')}})},
+ smokeDay:d=>{const x=S.smoke.find(y=>y.kind==='smoke'&&y.date===d.d);
+   if(x){if(confirm('Remove the cigarette logged on '+niceDate(d.d)+'?')){remove('smoke',x.id);save()}}
+   else if(confirm('Log a cigarette on '+niceDate(d.d)+'? This resets your streak.')){upsert('smoke',{kind:'smoke',date:d.d});save()}},
  bioUnlock:()=>bioUnlock(true),
  bioOn:()=>bioEnable(),
  bioOff:()=>{if(confirm('Turn off fingerprint unlock? You will unlock with your PIN only.')){cfg.bioId='';saveCfg();render();toast('Fingerprint unlock turned off')}},
